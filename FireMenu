@@ -1,0 +1,861 @@
+--// FIRE MENU - ROBLOX AIMBOT FFA (LOCAL SCRIPT)
+--// Key: Test23 | Menu Toggle default: F
+--// FULL: HeadLock Aimbot (RMB hold), ESP (Glow + 2D Boxes + Tracer + Skeleton + Name + HP + Dist + Visibility),
+--// Fly FIXED (WASD + Space up + Ctrl down + stops), NoClip, TP, WalkSpeed, JumpPower, Crosshair, Settings
+
+--========================
+-- SERVICES
+--========================
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+--========================
+-- SETTINGS / STATE
+--========================
+local STATE = {
+	Unlocked = false,
+	MenuOpen = false,
+	MenuKey = Enum.KeyCode.F,
+
+	-- Aim
+	AimEnabled = false,
+	AimStrength = 0.85,
+	AimFOV = 160,
+	ShowFOVCircle = true,
+	RMBDown = false,
+	TargetPriority = "Crosshair", -- Crosshair / Distance / LowestHP
+	Prediction = true,
+	PredictionFactor = 0.13,
+
+	-- ESP
+	ESPEnabled = false,
+	ESPColor = Color3.fromRGB(255, 60, 60),
+	VisibleColor = Color3.fromRGB(80,255,120),
+	HiddenColor = Color3.fromRGB(255,80,80),
+	Skeleton = false,
+	Boxes2D = false,
+	Tracer2D = false,
+	NameTag = false,
+	HPBar = false,
+	DistanceTag = false,
+
+	-- Player
+	FlyEnabled = false,
+	FlySpeed = 80,
+	NoClip = false,
+	FlyBind = nil,
+	WalkSpeed = 16,
+	JumpPower = 50,
+
+	-- Other
+	TpAllBind = nil,
+
+	-- Crosshair
+	CrosshairEnabled = true,
+	CrosshairSize = 8,
+	CrosshairThickness = 2,
+	CrosshairGap = 5,
+	CrosshairColor = Color3.fromRGB(255,255,255),
+	CrosshairAlpha = 1,
+
+	-- Theme
+	MenuColor = Color3.fromRGB(16, 16, 18),
+	MenuColor2 = Color3.fromRGB(22, 22, 26),
+	Accent = Color3.fromRGB(255, 85, 35),
+	Accent2 = Color3.fromRGB(255, 35, 35),
+	TextColor = Color3.fromRGB(240,240,245),
+	Outline = Color3.fromRGB(50,50,55),
+}
+
+--========================
+-- HELPERS
+--========================
+local function new(inst, props)
+	local o = Instance.new(inst)
+	for k,v in pairs(props or {}) do o[k] = v end
+	return o
+end
+local function round(n) return math.floor(n + 0.5) end
+local function getChar(p) return p.Character end
+local function getPart(char, name) return char and char:FindFirstChild(name) end
+local function getHRP(char) return getPart(char,"HumanoidRootPart") end
+local function getHead(char) return getPart(char,"Head") end
+local function getHum(char) return char and char:FindFirstChildOfClass("Humanoid") end
+
+local function isEnemy(p)
+	if p == LocalPlayer then return false end
+	if not p.Character then return false end
+	local hum = getHum(p.Character)
+	if not hum or hum.Health <= 0 then return false end
+	if LocalPlayer.Team and p.Team == LocalPlayer.Team then return false end
+	return true
+end
+
+local function myHum()
+	local c=getChar(LocalPlayer)
+	return c and getHum(c)
+end
+
+-- Visibility check
+local function isVisible(enemyChar)
+	local myChar = getChar(LocalPlayer)
+	local head = getHead(enemyChar)
+	if not (myChar and head) then return false end
+	local origin = Camera.CFrame.Position
+	local dir = (head.Position - origin)
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Blacklist
+	params.FilterDescendantsInstances = {myChar}
+	params.IgnoreWater = true
+
+	local hit = Workspace:Raycast(origin, dir, params)
+	if not hit then return true end
+	return hit.Instance:IsDescendantOf(enemyChar)
+end
+
+--========================
+-- UI (modern red/orange)
+--========================
+local ScreenGui = new("ScreenGui",{
+	Name="FireMenuUI", ResetOnSpawn=false, IgnoreGuiInset=true, Parent=LocalPlayer:WaitForChild("PlayerGui")
+})
+
+local Backdrop = new("Frame",{
+	BackgroundColor3=Color3.new(0,0,0), BackgroundTransparency=0.45,
+	Size=UDim2.fromScale(1,1), Visible=false, Parent=ScreenGui
+})
+
+local Main = new("Frame",{
+	Size=UDim2.fromOffset(820,500),
+	Position=UDim2.fromScale(0.5,0.5), AnchorPoint=Vector2.new(0.5,0.5),
+	BackgroundColor3=STATE.MenuColor, BorderSizePixel=0, Visible=false, Parent=ScreenGui
+})
+Main.Active=true; Main.Draggable=true
+new("UICorner",{CornerRadius=UDim.new(0,18),Parent=Main})
+local mainStroke=new("UIStroke",{Color=STATE.Accent2,Thickness=2,Transparency=0.25,Parent=Main})
+new("UIGradient",{
+	Color=ColorSequence.new{
+		ColorSequenceKeypoint.new(0,STATE.MenuColor),
+		ColorSequenceKeypoint.new(1,STATE.MenuColor2)
+	},
+	Rotation=90, Parent=Main
+})
+
+local TopBar=new("Frame",{Size=UDim2.new(1,0,0,64),BackgroundTransparency=1,Parent=Main})
+new("TextLabel",{
+	Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+	Text="FIRE MENU",TextColor3=STATE.TextColor,Font=Enum.Font.GothamBlack,TextSize=28,Parent=TopBar
+})
+local Beta=new("TextLabel",{
+	Size=UDim2.new(1,0,1,0),BackgroundTransparency=1,
+	Text="BETA",TextColor3=STATE.Accent,Font=Enum.Font.GothamBold,TextSize=14,
+	Position=UDim2.new(0,0,0,30),Parent=TopBar
+})
+
+local Side=new("Frame",{
+	Size=UDim2.new(0,190,1,-72),Position=UDim2.new(0,12,0,64),
+	BackgroundColor3=STATE.MenuColor2,BorderSizePixel=0,Parent=Main
+})
+new("UICorner",{CornerRadius=UDim.new(0,14),Parent=Side})
+new("UIStroke",{Color=STATE.Outline,Thickness=1,Transparency=0.5,Parent=Side})
+
+local tabsLayout=new("UIListLayout",{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder,Parent=Side})
+tabsLayout.HorizontalAlignment=Enum.HorizontalAlignment.Center
+
+local Content=new("Frame",{
+	Size=UDim2.new(1,-220,1,-92),Position=UDim2.new(0,210,0,76),
+	BackgroundTransparency=1,Parent=Main
+})
+
+local pages,tabButtons={},{}
+
+local function createPage(name, order)
+	local page=new("Frame",{Name=name.."Page",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Visible=false,Parent=Content})
+	pages[name]=page
+
+	local scroll=new("ScrollingFrame",{Size=UDim2.fromScale(1,1),CanvasSize=UDim2.new(0,0,0,0),
+		ScrollBarThickness=4,BackgroundTransparency=1,Parent=page})
+	local layout=new("UIListLayout",{Padding=UDim.new(0,10),SortOrder=Enum.SortOrder.LayoutOrder,Parent=scroll})
+	layout.HorizontalAlignment=Enum.HorizontalAlignment.Center
+	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		scroll.CanvasSize=UDim2.new(0,0,0,layout.AbsoluteContentSize.Y+20)
+	end)
+
+	local b=new("TextButton",{
+		Text=name,Size=UDim2.new(1,-16,0,44),BackgroundColor3=STATE.MenuColor,
+		TextColor3=STATE.TextColor,Font=Enum.Font.GothamBold,TextSize=16,
+		AutoButtonColor=false,LayoutOrder=order,Parent=Side
+	})
+	new("UICorner",{CornerRadius=UDim.new(0,10),Parent=b})
+	new("UIStroke",{Color=STATE.Outline,Thickness=1,Transparency=0.35,Parent=b})
+	b.MouseButton1Click:Connect(function()
+		for _,p in pairs(pages) do p.Visible=false end
+		for _,tb in pairs(tabButtons) do tb.BackgroundColor3=STATE.MenuColor end
+		page.Visible=true
+		b.BackgroundColor3=STATE.Accent:Lerp(STATE.MenuColor,0.2)
+	end)
+	tabButtons[name]=b
+
+	return scroll
+end
+
+local function section(parent,text)
+	local holder=new("Frame",{Size=UDim2.new(1,-30,0,34),BackgroundTransparency=1,Parent=parent})
+	new("TextLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text=text,TextColor3=STATE.TextColor,
+		Font=Enum.Font.GothamBlack,TextSize=18,TextXAlignment=Enum.TextXAlignment.Left,Parent=holder})
+	return holder
+end
+
+local function rowFrame(parent,h)
+	local row=new("Frame",{Size=UDim2.new(1,-30,0,h or 46),
+		BackgroundColor3=STATE.MenuColor2:Lerp(Color3.new(1,1,1),0.03),Parent=parent})
+	new("UICorner",{CornerRadius=UDim.new(0,10),Parent=row})
+	new("UIStroke",{Color=STATE.Outline,Thickness=1,Transparency=0.5,Parent=row})
+	return row
+end
+
+local function toggle(parent,label,default,cb)
+	local row=rowFrame(parent,46)
+	new("TextLabel",{Size=UDim2.new(0.7,0,1,0),BackgroundTransparency=1,
+		Text=label,TextColor3=STATE.TextColor,Font=Enum.Font.GothamSemibold,TextSize=15,
+		TextXAlignment=Enum.TextXAlignment.Left,Position=UDim2.new(0,12,0,0),Parent=row})
+	local btn=new("TextButton",{Size=UDim2.new(0,74,0,28),Position=UDim2.new(1,-86,0.5,-14),
+		Text=default and "ON" or "OFF",BackgroundColor3=default and STATE.Accent2 or STATE.Outline,
+		TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextSize=14,
+		AutoButtonColor=false,Parent=row})
+	new("UICorner",{CornerRadius=UDim.new(1,0),Parent=btn})
+	local on=default
+	btn.MouseButton1Click:Connect(function()
+		on=not on
+		btn.Text=on and "ON" or "OFF"
+		btn.BackgroundColor3=on and STATE.Accent2 or STATE.Outline
+		if cb then cb(on) end
+	end)
+	if cb then cb(default) end
+	return row
+end
+
+local function slider(parent,label,min,max,default,cb)
+	local row=rowFrame(parent,60)
+	local txt=new("TextLabel",{Size=UDim2.new(1,-20,0,18),Position=UDim2.new(0,10,0,6),BackgroundTransparency=1,
+		TextColor3=STATE.TextColor,Font=Enum.Font.GothamSemibold,TextSize=14,TextXAlignment=Enum.TextXAlignment.Left,
+		Text=label.." : "..tostring(default),Parent=row})
+	local bar=new("Frame",{Size=UDim2.new(1,-20,0,8),Position=UDim2.new(0,10,0,36),
+		BackgroundColor3=STATE.Outline,BorderSizePixel=0,Parent=row})
+	new("UICorner",{CornerRadius=UDim.new(1,0),Parent=bar})
+	local fill=new("Frame",{Size=UDim2.new((default-min)/(max-min),0,1,0),
+		BackgroundColor3=STATE.Accent,BorderSizePixel=0,Parent=bar})
+	new("UICorner",{CornerRadius=UDim.new(1,0),Parent=fill})
+
+	local dragging=false
+	local function setFromX(x)
+		local rel=math.clamp((x-bar.AbsolutePosition.X)/bar.AbsoluteSize.X,0,1)
+		fill.Size=UDim2.new(rel,0,1,0)
+		local val=min+(max-min)*rel
+		val=round(val)
+		txt.Text=label.." : "..tostring(val)
+		if cb then cb(val) end
+	end
+	bar.InputBegan:Connect(function(i)
+		if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging=true; setFromX(i.Position.X) end
+	end)
+	UserInputService.InputChanged:Connect(function(i)
+		if dragging and i.UserInputType==Enum.UserInputType.MouseMovement then setFromX(i.Position.X) end
+	end)
+	UserInputService.InputEnded:Connect(function(i)
+		if i.UserInputType==Enum.UserInputType.MouseButton1 then dragging=false end
+	end)
+
+	if cb then cb(default) end
+	return row
+end
+
+local function button(parent,label,color,cb)
+	local b=new("TextButton",{Size=UDim2.new(1,-30,0,46),BackgroundColor3=color or STATE.Accent2,Text=label,
+		TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextSize=15,AutoButtonColor=false,Parent=parent})
+	new("UICorner",{CornerRadius=UDim.new(0,10),Parent=b})
+	b.MouseButton1Click:Connect(function() if cb then cb() end end)
+	return b
+end
+
+local function keybindRow(parent,label,getVal,setVal)
+	local row=rowFrame(parent,46)
+	new("TextLabel",{Size=UDim2.new(0.7,0,1,0),BackgroundTransparency=1,Text=label,TextColor3=STATE.TextColor,
+		Font=Enum.Font.GothamSemibold,TextSize=15,TextXAlignment=Enum.TextXAlignment.Left,
+		Position=UDim2.new(0,12,0,0),Parent=row})
+	local bindBtn=new("TextButton",{Size=UDim2.new(0,140,0,28),Position=UDim2.new(1,-152,0.5,-14),
+		Text="Bind ("..(getVal() and getVal().Name or "NONE")..")",BackgroundColor3=STATE.Outline,
+		TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextSize=14,AutoButtonColor=false,Parent=row})
+	new("UICorner",{CornerRadius=UDim.new(1,0),Parent=bindBtn})
+
+	bindBtn.MouseButton1Click:Connect(function()
+		bindBtn.Text="Press a key..."
+		local conn; conn=UserInputService.InputBegan:Connect(function(i,gpe)
+			if gpe then return end
+			if i.KeyCode~=Enum.KeyCode.Unknown then
+				setVal(i.KeyCode)
+				bindBtn.Text="Bind ("..i.KeyCode.Name..")"
+				conn:Disconnect()
+			end
+		end)
+	end)
+	return row
+end
+
+-- Pages
+local home=createPage("Home",1)
+local aim=createPage("Aim",2)
+local vis=createPage("Visuals",3)
+local player=createPage("Player",4)
+local other=createPage("Other",5)
+local cross=createPage("Crosshair",6)
+local settings=createPage("Settings",7)
+
+pages.Home.Visible=true
+tabButtons.Home.BackgroundColor3=STATE.Accent:Lerp(STATE.MenuColor,0.2)
+
+section(home,"Home")
+new("TextLabel",{Size=UDim2.new(1,-30,0,90),BackgroundTransparency=1,Text="FIRE MENU\nBETA\nToggle: F",
+	TextColor3=STATE.TextColor,Font=Enum.Font.Gotham,TextSize=16,TextWrapped=true,Parent=home})
+
+section(aim,"Aimbot")
+toggle(aim,"Aimbot",false,function(v) STATE.AimEnabled=v end)
+slider(aim,"Strength",1,100,85,function(val) STATE.AimStrength=val/100 end)
+slider(aim,"FOV",30,400,160,function(val) STATE.AimFOV=val end)
+toggle(aim,"Show FOV Circle",true,function(v) STATE.ShowFOVCircle=v end)
+toggle(aim,"Prediction",true,function(v) STATE.Prediction=v end)
+slider(aim,"Prediction Lead",1,30,13,function(val) STATE.PredictionFactor=val/100 end)
+
+section(vis,"ESP")
+toggle(vis,"ESP Enabled",false,function(v) STATE.ESPEnabled=v end)
+toggle(vis,"2D Boxes",false,function(v) STATE.Boxes2D=v end)
+toggle(vis,"2D Tracer",false,function(v) STATE.Tracer2D=v end)
+toggle(vis,"Skeleton",false,function(v) STATE.Skeleton=v end)
+toggle(vis,"Nametag",false,function(v) STATE.NameTag=v end)
+toggle(vis,"HP Bar",false,function(v) STATE.HPBar=v end)
+toggle(vis,"Distance",false,function(v) STATE.DistanceTag=v end)
+
+button(vis,"ALL ON",STATE.Accent2,function()
+	STATE.ESPEnabled=true; STATE.Boxes2D=true; STATE.Tracer2D=true; STATE.Skeleton=true; STATE.NameTag=true; STATE.HPBar=true; STATE.DistanceTag=true
+end)
+button(vis,"ALL OFF",STATE.Outline,function()
+	STATE.ESPEnabled=false; STATE.Boxes2D=false; STATE.Tracer2D=false; STATE.Skeleton=false; STATE.NameTag=false; STATE.HPBar=false; STATE.DistanceTag=false
+end)
+
+section(player,"Player")
+toggle(player,"Fly",false,function(v) STATE.FlyEnabled=v end)
+slider(player,"Fly Speed",20,240,80,function(v) STATE.FlySpeed=v end)
+toggle(player,"NoClip",false,function(v) STATE.NoClip=v end)
+keybindRow(player,"Bind Fly Toggle",function() return STATE.FlyBind end,function(k) STATE.FlyBind=k end)
+slider(player,"WalkSpeed",8,80,16,function(v) STATE.WalkSpeed=v end)
+slider(player,"JumpPower",20,140,50,function(v) STATE.JumpPower=v end)
+
+section(other,"Teleport")
+local searchBox=new("TextBox",{PlaceholderText="Search player name...",Size=UDim2.new(1,-30,0,40),
+	BackgroundColor3=STATE.MenuColor2:Lerp(Color3.new(1,1,1),0.03),TextColor3=STATE.TextColor,
+	Font=Enum.Font.GothamSemibold,TextSize=14,ClearTextOnFocus=false,Parent=other})
+new("UICorner",{CornerRadius=UDim.new(0,10),Parent=searchBox})
+
+button(other,"TP To Player",STATE.Accent2,function()
+	local name=searchBox.Text
+	if name=="" then return end
+	for _,p in ipairs(Players:GetPlayers()) do
+		if p.Name:lower():find(name:lower()) then
+			local mc,tc=getChar(LocalPlayer),getChar(p)
+			if mc and tc and getHRP(mc) and getHRP(tc) then
+				getHRP(mc).CFrame=getHRP(tc).CFrame*CFrame.new(0,3,0)
+			end
+		end
+	end
+end)
+
+button(other,"TP ALL TO ME",Color3.fromRGB(255,35,35),function()
+	local mc=getChar(LocalPlayer)
+	if not (mc and getHRP(mc)) then return end
+	for _,p in ipairs(Players:GetPlayers()) do
+		if isEnemy(p) then
+			local tc=getChar(p)
+			if tc and getHRP(tc) then
+				getHRP(tc).CFrame=getHRP(mc).CFrame*CFrame.new(math.random(-6,6),3,math.random(-6,6))
+			end
+		end
+	end
+end)
+keybindRow(other,"Bind TP ALL",function() return STATE.TpAllBind end,function(k) STATE.TpAllBind=k end)
+
+section(cross,"Crosshair")
+toggle(cross,"Crosshair Enabled",true,function(v) STATE.CrosshairEnabled=v end)
+slider(cross,"Size",2,30,8,function(v) STATE.CrosshairSize=v end)
+slider(cross,"Thickness",1,6,2,function(v) STATE.CrosshairThickness=v end)
+slider(cross,"Gap",0,20,5,function(v) STATE.CrosshairGap=v end)
+slider(cross,"Alpha",10,100,100,function(v) STATE.CrosshairAlpha=v/100 end)
+
+section(settings,"Settings")
+keybindRow(settings,"Bind Menu Toggle",function() return STATE.MenuKey end,function(k) STATE.MenuKey=k end)
+
+--========================
+-- KEY GATE
+--========================
+local KeyFrame=new("Frame",{Size=UDim2.fromOffset(380,220),Position=UDim2.fromScale(0.5,0.5),
+	AnchorPoint=Vector2.new(0.5,0.5),BackgroundColor3=STATE.MenuColor2,BorderSizePixel=0,Parent=ScreenGui})
+new("UICorner",{CornerRadius=UDim.new(0,16),Parent=KeyFrame})
+new("UIStroke",{Color=STATE.Accent2,Thickness=2,Transparency=0.25,Parent=KeyFrame})
+
+new("TextLabel",{Size=UDim2.new(1,0,0,60),BackgroundTransparency=1,Text="ENTER KEY",
+	TextColor3=STATE.TextColor,Font=Enum.Font.GothamBlack,TextSize=22,Parent=KeyFrame})
+
+local KeyBox=new("TextBox",{
+	PlaceholderText="Key...",
+	Size=UDim2.new(1,-40,0,44),
+	Position=UDim2.new(0,20,0,80),
+	BackgroundColor3=STATE.MenuColor:Lerp(Color3.new(1,1,1),0.04),
+	TextColor3=STATE.TextColor,
+	Font=Enum.Font.GothamBold,
+	TextSize=16,
+	ClearTextOnFocus=false,
+	TextEditable=true,
+	Parent=KeyFrame
+})
+new("UICorner",{CornerRadius=UDim.new(0,10),Parent=KeyBox})
+
+local EnterBtn=new("TextButton",{Size=UDim2.new(1,-40,0,44),Position=UDim2.new(0,20,0,140),
+	Text="UNLOCK",BackgroundColor3=STATE.Accent2,TextColor3=Color3.new(1,1,1),
+	Font=Enum.Font.GothamBlack,TextSize=16,AutoButtonColor=false,Parent=KeyFrame})
+new("UICorner",{CornerRadius=UDim.new(0,10),Parent=EnterBtn})
+
+local KeyMsg=new("TextLabel",{Size=UDim2.new(1,-40,0,30),Position=UDim2.new(0,20,1,-40),
+	BackgroundTransparency=1,Text="",TextColor3=Color3.fromRGB(255,120,120),
+	Font=Enum.Font.GothamSemibold,TextSize=14,Parent=KeyFrame})
+
+EnterBtn.MouseButton1Click:Connect(function()
+	if KeyBox.Text=="Test23" then
+		STATE.Unlocked=true
+		KeyFrame.Visible=false
+	else
+		KeyMsg.Text="Wrong key!"
+	end
+end)
+
+--========================
+-- MENU TOGGLE + BINDS + RMB
+--========================
+local function setMenu(open)
+	STATE.MenuOpen=open
+	Main.Visible=open
+	Backdrop.Visible=open
+end
+
+UserInputService.InputBegan:Connect(function(i,gpe)
+	if gpe then return end
+	if i.UserInputType==Enum.UserInputType.MouseButton2 then STATE.RMBDown=true end
+
+	if STATE.Unlocked and i.KeyCode==STATE.MenuKey then
+		setMenu(not STATE.MenuOpen)
+	end
+
+	if STATE.FlyBind and i.KeyCode==STATE.FlyBind then
+		STATE.FlyEnabled = not STATE.FlyEnabled
+	end
+
+	if STATE.TpAllBind and i.KeyCode==STATE.TpAllBind then
+		local mc=getChar(LocalPlayer)
+		if mc and getHRP(mc) then
+			for _,p in ipairs(Players:GetPlayers()) do
+				if isEnemy(p) then
+					local tc=getChar(p)
+					if tc and getHRP(tc) then
+						getHRP(tc).CFrame=getHRP(mc).CFrame*CFrame.new(math.random(-6,6),3,math.random(-6,6))
+					end
+				end
+			end
+		end
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(i)
+	if i.UserInputType==Enum.UserInputType.MouseButton2 then STATE.RMBDown=false end
+end)
+
+--========================
+-- FOV CIRCLE
+--========================
+local FOVCircle=new("Frame",{Size=UDim2.fromOffset(STATE.AimFOV*2,STATE.AimFOV*2),AnchorPoint=Vector2.new(0.5,0.5),
+	Position=UDim2.fromScale(0.5,0.5),BackgroundTransparency=1,Visible=false,Parent=ScreenGui})
+new("UICorner",{CornerRadius=UDim.new(1,0),Parent=FOVCircle})
+local FOVStroke=new("UIStroke",{Thickness=2,Color=STATE.Accent2,Transparency=0.25,Parent=FOVCircle})
+
+--========================
+-- CROSSHAIR
+--========================
+local Crosshair=new("Frame",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Parent=ScreenGui})
+local function makeLine()
+	local l=new("Frame",{BackgroundColor3=STATE.CrosshairColor,BorderSizePixel=0,Parent=Crosshair})
+	new("UICorner",{CornerRadius=UDim.new(1,0),Parent=l})
+	return l
+end
+local lineUp,lineDown,lineLeft,lineRight=makeLine(),makeLine(),makeLine(),makeLine()
+
+local function updateCrosshair()
+	local size=STATE.CrosshairSize
+	local thick=STATE.CrosshairThickness
+	local gap=STATE.CrosshairGap
+	local col=STATE.CrosshairColor
+	local alpha=STATE.CrosshairAlpha
+	local center=Vector2.new(Camera.ViewportSize.X/2,Camera.ViewportSize.Y/2)
+
+	local function posLine(line,w,h,x,y)
+		line.Size=UDim2.fromOffset(w,h)
+		line.Position=UDim2.fromOffset(center.X+x-w/2,center.Y+y-h/2)
+		line.BackgroundColor3=col
+		line.BackgroundTransparency=1-alpha
+		line.Visible=STATE.CrosshairEnabled
+	end
+	posLine(lineUp,thick,size,0,-(gap+size/2))
+	posLine(lineDown,thick,size,0,(gap+size/2))
+	posLine(lineLeft,size,thick,-(gap+size/2),0)
+	posLine(lineRight,size,thick,(gap+size/2),0)
+end
+
+--========================
+-- AIMBOT
+--========================
+local function getTarget()
+	local center=Vector2.new(Camera.ViewportSize.X/2,Camera.ViewportSize.Y/2)
+	local best, bestScore=nil, math.huge
+
+	for _,p in ipairs(Players:GetPlayers()) do
+		if isEnemy(p) then
+			local char=getChar(p)
+			local head=getHead(char)
+			local hum=getHum(char)
+			if head and hum then
+				local pos,onScreen=Camera:WorldToViewportPoint(head.Position)
+				if onScreen then
+					local dist2d=(Vector2.new(pos.X,pos.Y)-center).Magnitude
+					if dist2d <= STATE.AimFOV then
+						local dist3d=(head.Position-Camera.CFrame.Position).Magnitude
+						local hp=hum.Health
+						local score =
+							(STATE.TargetPriority=="Crosshair" and dist2d)
+							or (STATE.TargetPriority=="Distance" and dist3d)
+							or hp
+
+						if score < bestScore then
+							bestScore=score
+							best=head
+						end
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+--========================
+-- ESP
+--========================
+local ESP={}
+local ESP2DLayer=new("Frame",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Parent=ScreenGui})
+
+local function destroyESPFor(p)
+	local e=ESP[p]; if not e then return end
+	if e.highlight then e.highlight:Destroy() end
+	if e.beams then for _,b in ipairs(e.beams) do b:Destroy() end end
+	if e.atts then for _,a in ipairs(e.atts) do a:Destroy() end end
+	if e.box2d then e.box2d:Destroy() end
+	if e.tracer then e.tracer:Destroy() end
+	if e.label then e.label:Destroy() end
+	if e.hpbar then e.hpbar:Destroy() end
+	ESP[p]=nil
+end
+
+local function ensureESP(p)
+	if ESP[p] then return ESP[p] end
+
+	local h=Instance.new("Highlight")
+	h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop
+	h.FillTransparency=0.35
+	h.OutlineTransparency=0
+	h.Parent=Workspace
+
+	local box2d=new("Frame",{BackgroundTransparency=1,Visible=false,Parent=ESP2DLayer})
+	local stroke=new("UIStroke",{Thickness=2,Color=STATE.ESPColor,Parent=box2d})
+
+	local tracer=new("Frame",{BorderSizePixel=0,Visible=false,AnchorPoint=Vector2.new(0,0.5),Parent=ESP2DLayer})
+
+	local label=new("TextLabel",{BackgroundTransparency=1,Text="",Visible=false,TextStrokeTransparency=0.2,
+		Font=Enum.Font.GothamBold,TextSize=13,Parent=ESP2DLayer})
+
+	local hpbar=new("Frame",{BorderSizePixel=0,Visible=false,BackgroundColor3=Color3.fromRGB(30,30,30),Parent=ESP2DLayer})
+	new("UICorner",{CornerRadius=UDim.new(1,0),Parent=hpbar})
+	local fill=new("Frame",{Name="Fill",BorderSizePixel=0,BackgroundColor3=Color3.fromRGB(255,80,40),
+		Size=UDim2.fromScale(1,1),Parent=hpbar})
+	new("UICorner",{CornerRadius=UDim.new(1,0),Parent=fill})
+
+	ESP[p]={highlight=h,beams=nil,atts=nil,box2d=box2d,tracer=tracer,label=label,hpbar=hpbar,stroke=stroke}
+	return ESP[p]
+end
+
+local SKELETON_EDGES={
+	{"Head","UpperTorso"},{"UpperTorso","LowerTorso"},
+	{"UpperTorso","LeftUpperArm"},{"LeftUpperArm","LeftLowerArm"},{"LeftLowerArm","LeftHand"},
+	{"UpperTorso","RightUpperArm"},{"RightUpperArm","RightLowerArm"},{"RightLowerArm","RightHand"},
+	{"LowerTorso","LeftUpperLeg"},{"LeftUpperLeg","LeftLowerLeg"},{"LeftLowerLeg","LeftFoot"},
+	{"LowerTorso","RightUpperLeg"},{"RightUpperLeg","RightLowerLeg"},{"RightLowerLeg","RightFoot"},
+	{"Head","Torso"},{"Torso","Left Arm"},{"Torso","Right Arm"},{"Torso","Left Leg"},{"Torso","Right Leg"},
+}
+local function makeSkeletonBeams(char)
+	local beams,atts={},{}
+	for _,edge in ipairs(SKELETON_EDGES) do
+		local pa=getPart(char,edge[1])
+		local pb=getPart(char,edge[2])
+		if pa and pb then
+			local attA=Instance.new("Attachment"); attA.Parent=pa
+			local attB=Instance.new("Attachment"); attB.Parent=pb
+			local beam=Instance.new("Beam")
+			beam.Attachment0=attA; beam.Attachment1=attB
+			beam.Width0=0.06; beam.Width1=0.06
+			beam.FaceCamera=true; beam.LightEmission=1
+			beam.Transparency=NumberSequence.new(0)
+			beam.Parent=pa
+			table.insert(atts,attA); table.insert(atts,attB); table.insert(beams,beam)
+		end
+	end
+	return beams,atts
+end
+
+local function updateESP()
+	if not STATE.ESPEnabled then
+		for p,_ in pairs(ESP) do destroyESPFor(p) end
+		return
+	end
+
+	local center=Vector2.new(Camera.ViewportSize.X/2,Camera.ViewportSize.Y/2)
+
+	for _,p in ipairs(Players:GetPlayers()) do
+		if isEnemy(p) then
+			local char=getChar(p)
+			local hum=getHum(char)
+			local head=getHead(char)
+			local hrp=getHRP(char)
+
+			if char and hum and head and hrp then
+				local e=ensureESP(p)
+
+				local visible=isVisible(char)
+				local col=(visible and STATE.VisibleColor or STATE.HiddenColor)
+				col=STATE.ESPColor:Lerp(col,0.35)
+
+				e.highlight.Adornee=char
+				e.highlight.FillColor=col
+				e.highlight.OutlineColor=col
+				e.highlight.Enabled=true
+
+				if STATE.Skeleton then
+					if not e.beams then e.beams,e.atts=makeSkeletonBeams(char) end
+					for _,b in ipairs(e.beams) do
+						b.Color=ColorSequence.new(col)
+						b.Enabled=true
+					end
+				elseif e.beams then
+					for _,b in ipairs(e.beams) do b.Enabled=false end
+				end
+
+				local headPos,headOn=Camera:WorldToViewportPoint(head.Position)
+				local feetPos,feetOn=Camera:WorldToViewportPoint(hrp.Position-Vector3.new(0,3,0))
+				if headOn and feetOn then
+					local height=math.abs(headPos.Y-feetPos.Y)
+					local width=height*0.55
+					local x=headPos.X-width/2
+					local y=headPos.Y
+
+					if STATE.Boxes2D then
+						e.box2d.Visible=true
+						e.box2d.Position=UDim2.fromOffset(x,y)
+						e.box2d.Size=UDim2.fromOffset(width,height)
+						e.stroke.Color=col
+					else e.box2d.Visible=false end
+
+					if STATE.Tracer2D then
+						local dx=headPos.X-center.X
+						local dy=headPos.Y-center.Y
+						local dist=math.sqrt(dx*dx+dy*dy)
+						e.tracer.Visible=true
+						e.tracer.Size=UDim2.fromOffset(dist,2)
+						e.tracer.Position=UDim2.fromOffset(center.X,center.Y)
+						e.tracer.Rotation=math.deg(math.atan2(dy,dx))
+						e.tracer.BackgroundColor3=col
+					else e.tracer.Visible=false end
+
+					local dist3d=(head.Position-Camera.CFrame.Position).Magnitude
+					local text={}
+					if STATE.NameTag then table.insert(text,p.Name) end
+					if STATE.DistanceTag then table.insert(text,"["..round(dist3d).."m]") end
+					local final=table.concat(text," ")
+
+					if final~="" then
+						e.label.Visible=true
+						e.label.Text=final
+						e.label.TextColor3=col
+						e.label.Position=UDim2.fromOffset(x,y-18)
+						e.label.Size=UDim2.fromOffset(width,16)
+					else e.label.Visible=false end
+
+					if STATE.HPBar then
+						local ratio=math.clamp(hum.Health/hum.MaxHealth,0,1)
+						e.hpbar.Visible=true
+						e.hpbar.Position=UDim2.fromOffset(x,y-4)
+						e.hpbar.Size=UDim2.fromOffset(width,4)
+						e.hpbar.Fill.Size=UDim2.fromScale(ratio,1)
+					else e.hpbar.Visible=false end
+				else
+					e.box2d.Visible=false; e.tracer.Visible=false; e.label.Visible=false; e.hpbar.Visible=false
+				end
+			end
+		else
+			if ESP[p] then destroyESPFor(p) end
+		end
+	end
+end
+
+--========================
+-- FLY (NEW SYSTEM — 100% CONTROL)
+--========================
+local flyAttach, flyLV, flyAO
+local function enableFly()
+	local char=getChar(LocalPlayer)
+	local hrp=getHRP(char)
+	local hum=getHum(char)
+	if not (char and hrp and hum) then return end
+
+	-- stop humanoid fighting you
+	hum.PlatformStand=true
+	hum.AutoRotate=false
+
+	flyAttach=Instance.new("Attachment")
+	flyAttach.Parent=hrp
+
+	flyLV=Instance.new("LinearVelocity")
+	flyLV.Attachment0=flyAttach
+	flyLV.MaxForce=math.huge
+	flyLV.RelativeTo=Enum.ActuatorRelativeTo.World
+	flyLV.VectorVelocity=Vector3.zero
+	flyLV.Parent=hrp
+
+	flyAO=Instance.new("AlignOrientation")
+	flyAO.Attachment0=flyAttach
+	flyAO.RigidityEnabled=true
+	flyAO.MaxTorque=math.huge
+	flyAO.Responsiveness=200
+	flyAO.Parent=hrp
+end
+
+local function disableFly()
+	local char=getChar(LocalPlayer)
+	local hum=getHum(char)
+	if hum then
+		hum.PlatformStand=false
+		hum.AutoRotate=true
+	end
+
+	if flyAO then flyAO:Destroy(); flyAO=nil end
+	if flyLV then flyLV:Destroy(); flyLV=nil end
+	if flyAttach then flyAttach:Destroy(); flyAttach=nil end
+end
+
+local function getFlyMoveVector()
+	-- read keys live each frame (NO STICKY INPUT)
+	local forward = (UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0)
+	             - (UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
+	local right   = (UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0)
+	             - (UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+	local up      = (UserInputService:IsKeyDown(Enum.KeyCode.Space) and 1 or 0)
+	             - (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 1 or 0)
+
+	local camCF = Camera.CFrame
+	local dir = camCF.LookVector * forward
+	          + camCF.RightVector * right
+	          + camCF.UpVector * up
+
+	if dir.Magnitude > 0 then
+		dir = dir.Unit
+	end
+	return dir, camCF
+end
+
+-- NoClip
+local function setNoClip(on)
+	local char=getChar(LocalPlayer)
+	if not char then return end
+	for _,v in ipairs(char:GetDescendants()) do
+		if v:IsA("BasePart") then v.CanCollide = not on end
+	end
+end
+
+--========================
+-- MAIN LOOP
+--========================
+RunService.RenderStepped:Connect(function()
+	-- apply movement admin
+	local hum=myHum()
+	if hum then
+		hum.WalkSpeed=STATE.WalkSpeed
+		hum.JumpPower=STATE.JumpPower
+	end
+
+	-- UI colors
+	FOVCircle.Visible = STATE.AimEnabled and STATE.ShowFOVCircle
+	FOVCircle.Size = UDim2.fromOffset(STATE.AimFOV*2,STATE.AimFOV*2)
+	FOVStroke.Color=STATE.Accent2
+	mainStroke.Color=STATE.Accent2
+	Beta.TextColor3=STATE.Accent
+
+	updateCrosshair()
+
+	-- Aimbot
+	if STATE.AimEnabled and STATE.RMBDown then
+		local head=getTarget()
+		if head then
+			local targetPos=head.Position
+			if STATE.Prediction then
+				local vel=head.AssemblyLinearVelocity or Vector3.zero
+				targetPos=targetPos + vel*STATE.PredictionFactor
+			end
+			local desired=CFrame.new(Camera.CFrame.Position,targetPos)
+			Camera.CFrame=Camera.CFrame:Lerp(desired,STATE.AimStrength)
+		end
+	end
+
+	updateESP()
+
+	-- Fly toggle
+	if STATE.FlyEnabled and not flyLV then
+		enableFly()
+	elseif (not STATE.FlyEnabled) and flyLV then
+		disableFly()
+	end
+
+	-- Fly update
+	if flyLV and flyAO then
+		local dir, camCF = getFlyMoveVector()
+		flyLV.VectorVelocity = dir * STATE.FlySpeed
+		flyAO.CFrame = camCF -- face where camera faces
+	end
+
+	if STATE.NoClip then setNoClip(true) end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+	task.wait(0.5)
+	if flyLV then disableFly() end
+	if STATE.FlyEnabled then enableFly() end
+end)
+
+print("[FIRE MENU] Loaded. Key: Test23")
